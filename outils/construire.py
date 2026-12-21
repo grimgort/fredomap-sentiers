@@ -3,9 +3,14 @@
 
 Entrée : un extrait OpenStreetMap (.osm.pbf, déjà réduit par `osmium tags-filter`).
 Sortie : une archive PMTiles dont chaque tuile, au zoom 11 (carreaux d'une quinzaine de km), contient
-en JSON compressé les mêmes éléments qu'une réponse d'Overpass à la requête de l'application :
-relations « route=hiking » (seulement leurs chemins qui touchent le carreau), chemins cotés
-(« sac_scale ») et points utiles (refuges, eau, cols…).
+en JSON compressé les éléments qu'Overpass renverrait à l'application pour ce carreau : relations
+« route=hiking » (seulement leurs chemins qui touchent le carreau), chemins cotés (« sac_scale ») et
+points utiles (refuges, eau, cols…). Pour gagner de la place, chaque géométrie n'y figure qu'une fois :
+
+  {"v": 2, "g": {"<id du chemin>": [lon0, lat0, dlon1, dlat1, ...]}, "e": [éléments]}
+
+Coordonnées en entiers de 1e-5 degré, puis écarts au point précédent. Un chemin coté porte
+`"g": id` au lieu de `geometry`, et les membres d'une relation sont la liste des ids de chemins.
 
 Usage : construire.py extrait.osm.pbf sortie.pmtiles
 """
@@ -21,7 +26,7 @@ from pmtiles.writer import Writer
 
 Z = 11
 N = 2**Z
-DIGITS = 5  # environ 1 m
+SCALE = 100_000  # 1e-5 degré, environ 1 m
 
 POI_TAGS = {
     'natural': {'saddle', 'spring'},
@@ -45,8 +50,8 @@ def tile_of(lon, lat):
 
 def tiles_of_line(points):
     tiles = set()
-    for lon, lat in points:
-        tiles.add(tile_of(lon, lat))
+    for x, y in points:
+        tiles.add(tile_of(x / SCALE, y / SCALE))
     return tiles
 
 
@@ -89,28 +94,40 @@ class Ways(osmium.SimpleHandler):
     def node(self, n):
         tags = n.tags
         if len(tags) and poi(tags, True) and n.location.valid():
-            lon, lat = round(n.location.lon, DIGITS), round(n.location.lat, DIGITS)
+            lon, lat = round(n.location.lon, 5), round(n.location.lat, 5)
             self.tiles[tile_of(lon, lat)].append({'type': 'node', 'id': n.id, 'lat': lat, 'lon': lon, 'tags': kept(tags)})
 
     def way(self, w):
-        try:
-            points = [(round(nd.location.lon, DIGITS), round(nd.location.lat, DIGITS)) for nd in w.nodes]
-        except osmium.InvalidLocationError:
-            points = [(round(nd.location.lon, DIGITS), round(nd.location.lat, DIGITS)) for nd in w.nodes if nd.location.valid()]
-        if len(points) < 1:
+        points = [(round(nd.location.lon * SCALE), round(nd.location.lat * SCALE)) for nd in w.nodes if nd.location.valid()]
+        if not points:
             return
         tags = w.tags
         if w.id in self.members:
             self.geometry[w.id] = points
         if tags.get('highway') and tags.get('sac_scale') and len(points) > 1:
-            geometry = [{'lat': lat, 'lon': lon} for lon, lat in points]
-            element = {'type': 'way', 'id': w.id, 'tags': kept(tags), 'geometry': geometry}
+            self.geometry[w.id] = points
+            element = {'type': 'way', 'id': w.id, 'tags': kept(tags), 'g': w.id}
             for t in tiles_of_line(points):
                 self.tiles[t].append(element)
         if poi(tags, False):
-            lon = round(sum(p[0] for p in points) / len(points), DIGITS)
-            lat = round(sum(p[1] for p in points) / len(points), DIGITS)
+            lon = round(sum(p[0] for p in points) / len(points) / SCALE, 5)
+            lat = round(sum(p[1] for p in points) / len(points) / SCALE, 5)
             self.tiles[tile_of(lon, lat)].append({'type': 'way', 'id': w.id, 'center': {'lat': lat, 'lon': lon}, 'tags': kept(tags)})
+
+
+def packed(points):
+    """Entiers, puis écarts au point précédent : petits nombres, bien compressés."""
+    out, px, py = [], 0, 0
+    for x, y in points:
+        out += [x - px, y - py]
+        px, py = x, y
+    return out
+
+
+def geometry_ids(element):
+    if element['type'] == 'relation':
+        return element['members']
+    return [element['g']] if 'g' in element else []
 
 
 def main(source, target):
@@ -122,13 +139,12 @@ def main(source, target):
     # Une relation par carreau, avec ses seuls chemins qui le touchent.
     for rid, (tags, members) in relations.routes.items():
         per_tile = defaultdict(list)
-        for ref, role in members:
+        for ref, _role in members:
             points = ways.geometry.get(ref)
             if not points or len(points) < 2:
                 continue
-            member = {'type': 'way', 'ref': ref, 'role': role, 'geometry': [{'lat': lat, 'lon': lon} for lon, lat in points]}
             for t in tiles_of_line(points):
-                per_tile[t].append(member)
+                per_tile[t].append(ref)
         for t, members_here in per_tile.items():
             tiles[t].append({'type': 'relation', 'id': rid, 'tags': tags, 'members': members_here})
 
@@ -136,7 +152,10 @@ def main(source, target):
     with open(target, 'wb') as f:
         writer = Writer(f)
         for (x, y) in sorted(tiles, key=lambda t: zxy_to_tileid(Z, t[0], t[1])):
-            data = gzip.compress(json.dumps(tiles[(x, y)], separators=(',', ':'), ensure_ascii=False).encode(), 9, mtime=0)
+            elements = tiles[(x, y)]
+            used = {i for e in elements for i in geometry_ids(e)}
+            content = {'v': 2, 'g': {str(i): packed(ways.geometry[i]) for i in sorted(used)}, 'e': elements}
+            data = gzip.compress(json.dumps(content, separators=(',', ':'), ensure_ascii=False).encode(), 9, mtime=0)
             total += len(data)
             writer.write_tile(zxy_to_tileid(Z, x, y), data)
             lons += [x / N * 360 - 180, (x + 1) / N * 360 - 180]
@@ -153,7 +172,7 @@ def main(source, target):
                 'center_zoom': Z, 'center_lon_e7': e7((min(lons) + max(lons)) / 2),
                 'center_lat_e7': e7((min(lats) + max(lats)) / 2),
             },
-            {'name': 'Sentiers FredoMap', 'format': 'overpass-json', 'attribution': '© OpenStreetMap contributors (ODbL)'},
+            {'name': 'Sentiers FredoMap', 'format': 'fredomap-sentiers-v2', 'attribution': '© OpenStreetMap contributors (ODbL)'},
         )
     print(f'{len(tiles)} carreaux, {len(relations.routes)} itinéraires, {total / 1e6:.1f} Mo de données', file=sys.stderr)
 
