@@ -48,7 +48,7 @@ jobs:
     timeout-minutes: 300
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 2
       matrix:
         pays: ${{ fromJson(needs.liste.outputs.pays) }}
     steps:
@@ -59,8 +59,8 @@ jobs:
           pip install -q osmium pmtiles shapely
       - name: Extrait OpenStreetMap
         run: |
-          curl -fsSL -o pays.osm.pbf "https://download.geofabrik.de/${{ matrix.pays.geofabrik }}-latest.osm.pbf"
-          curl -fsSL -o pays.poly "https://download.geofabrik.de/${{ matrix.pays.geofabrik }}.poly"
+          curl -fsSL --retry 6 --retry-all-errors --retry-delay 60 -o pays.osm.pbf "https://download.geofabrik.de/${{ matrix.pays.geofabrik }}-latest.osm.pbf"
+          curl -fsSL --retry 6 --retry-all-errors --retry-delay 60 -o pays.poly "https://download.geofabrik.de/${{ matrix.pays.geofabrik }}.poly"
           ls -lh pays.osm.pbf
       - name: Filtrer
         run: |
