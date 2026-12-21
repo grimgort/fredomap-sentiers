@@ -1,0 +1,107 @@
+name: Sentiers par pays
+
+# Chaque mois, puis à la demande : un fichier de sentiers par pays, publié dans la Release « donnees »
+# avec le catalogue pays.json que lit l'application FredoMap.
+on:
+  schedule:
+    - cron: '0 3 2 * *'
+  workflow_dispatch:
+    inputs:
+      pays:
+        description: 'Codes des pays séparés par des virgules (vide : tous)'
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency: sentiers
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  RELEASE: donnees
+
+jobs:
+  liste:
+    runs-on: ubuntu-latest
+    outputs:
+      pays: ${{ steps.liste.outputs.pays }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: liste
+        env:
+          CHOIX: ${{ inputs.pays }}
+        run: |
+          echo "pays=$(python3 -c "
+          import json, os
+          choix = {c.strip() for c in os.environ.get('CHOIX', '').split(',') if c.strip()}
+          print(json.dumps([p for p in json.load(open('pays.json')) if not choix or p['code'] in choix]))
+          ")" >> "$GITHUB_OUTPUT"
+      - name: Release
+        run: |
+          gh release view "$RELEASE" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$RELEASE" -R "$GITHUB_REPOSITORY" --title "Sentiers par pays" \
+              --notes "Sentiers de randonnée d'OpenStreetMap par pays pour FredoMap. © OpenStreetMap contributors, licence ODbL."
+
+  pays:
+    needs: liste
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        pays: ${{ fromJson(needs.liste.outputs.pays) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Outils
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool
+          pip install -q osmium pmtiles shapely
+      - name: Extrait OpenStreetMap
+        run: |
+          curl -fsSL -o pays.osm.pbf "https://download.geofabrik.de/${{ matrix.pays.geofabrik }}-latest.osm.pbf"
+          curl -fsSL -o pays.poly "https://download.geofabrik.de/${{ matrix.pays.geofabrik }}.poly"
+          ls -lh pays.osm.pbf
+      - name: Filtrer
+        run: |
+          osmium tags-filter pays.osm.pbf \
+            r/route=hiking w/sac_scale \
+            n/natural=saddle,spring n/mountain_pass=yes n/waterway=waterfall \
+            nwr/tourism=alpine_hut,wilderness_hut,viewpoint,camp_site \
+            nwr/amenity=shelter,drinking_water,parking \
+            -o filtre.osm.pbf
+          rm pays.osm.pbf
+          ls -lh filtre.osm.pbf
+      - name: Construire
+        run: |
+          code=${{ matrix.pays.code }}
+          python outils/construire.py filtre.osm.pbf "sentiers-$code.pmtiles"
+          mkdir fiches
+          python outils/catalogue.py fiche "$code" "${{ matrix.pays.nom }}" pays.poly "sentiers-$code.pmtiles" > "fiches/$code.json"
+          ls -lh "sentiers-$code.pmtiles"
+      - name: Publier
+        run: gh release upload "$RELEASE" "sentiers-${{ matrix.pays.code }}.pmtiles" --clobber -R "$GITHUB_REPOSITORY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fiche-${{ matrix.pays.code }}
+          path: fiches/${{ matrix.pays.code }}.json
+
+  catalogue:
+    needs: pays
+    if: always() && needs.pays.result != 'cancelled'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -q shapely
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: fiche-*
+          path: fiches
+          merge-multiple: true
+      - name: Catalogue
+        run: |
+          gh release download "$RELEASE" -p pays.json -O ancien.json -R "$GITHUB_REPOSITORY" || echo '[]' > ancien.json
+          python outils/catalogue.py fusion ancien.json fiches > pays-catalogue.json
+          mv pays-catalogue.json catalogue/pays.json 2>/dev/null || { mkdir -p catalogue && mv pays-catalogue.json catalogue/pays.json; }
+          python3 -c "import json; [print(p['code'], p['octets'] // 1000000, 'Mo', p['voisins']) for p in json.load(open('catalogue/pays.json'))]"
+          gh release upload "$RELEASE" catalogue/pays.json --clobber -R "$GITHUB_REPOSITORY"

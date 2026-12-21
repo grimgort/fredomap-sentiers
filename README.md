@@ -1,0 +1,18 @@
+# Sentiers par pays pour FredoMap
+
+Fichiers de sentiers de randonnée tirés d'OpenStreetMap, un par pays, lus par l'application
+[FredoMap](https://github.com/grimgort/fredoMap) : en ligne carreau par carreau, ou téléchargés en entier
+pour s'en servir sans réseau.
+
+- `pays.json` : la liste des pays fabriqués et leur extrait Geofabrik. Ajouter un pays = ajouter une ligne.
+- `outils/construire.py` : extrait OSM → archive PMTiles au zoom 11 ; chaque tuile contient, en JSON
+  compressé, les éléments qu'Overpass renverrait à l'application (itinéraires `route=hiking`, chemins
+  `sac_scale`, refuges, eau, cols…).
+- `outils/catalogue.py` : catalogue `pays.json` publié (taille, date, frontière simplifiée, voisins).
+- `.github/workflows/sentiers.yml` : tout refait le 2 de chaque mois, ou à la demande (Actions › Sentiers
+  par pays › Run workflow, avec éventuellement une liste de codes).
+
+Les fichiers sont dans la Release [`donnees`](../../releases/tag/donnees) :
+`https://github.com/grimgort/fredomap-sentiers/releases/download/donnees/sentiers-fr.pmtiles`, etc.
+
+Données © les contributeurs d'OpenStreetMap, licence [ODbL](https://opendatacommons.org/licenses/odbl/).

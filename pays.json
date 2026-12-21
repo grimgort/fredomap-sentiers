@@ -1,0 +1,13 @@
+[
+  {"code": "fr", "nom": "France", "geofabrik": "europe/france"},
+  {"code": "es", "nom": "Espagne", "geofabrik": "europe/spain"},
+  {"code": "ad", "nom": "Andorre", "geofabrik": "europe/andorra"},
+  {"code": "it", "nom": "Italie", "geofabrik": "europe/italy"},
+  {"code": "ch", "nom": "Suisse", "geofabrik": "europe/switzerland"},
+  {"code": "li", "nom": "Liechtenstein", "geofabrik": "europe/liechtenstein"},
+  {"code": "at", "nom": "Autriche", "geofabrik": "europe/austria"},
+  {"code": "de", "nom": "Allemagne", "geofabrik": "europe/germany"},
+  {"code": "be", "nom": "Belgique", "geofabrik": "europe/belgium"},
+  {"code": "lu", "nom": "Luxembourg", "geofabrik": "europe/luxembourg"},
+  {"code": "mc", "nom": "Monaco", "geofabrik": "europe/monaco"}
+]
