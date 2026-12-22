@@ -7,10 +7,13 @@ en JSON compressé les éléments qu'Overpass renverrait à l'application pour c
 « route=hiking » (seulement leurs chemins qui touchent le carreau), chemins cotés (« sac_scale ») et
 points utiles (refuges, eau, cols…). Pour gagner de la place, chaque géométrie n'y figure qu'une fois :
 
-  {"v": 2, "g": {"<id du chemin>": [lon0, lat0, dlon1, dlat1, ...]}, "e": [éléments]}
+  {"v": 2, "g": {"<id du chemin>": [lon0, lat0, dlon1, dlat1, ...]}, "e": [éléments],
+   "r": [ids des chemins qui sont des routes]}
 
 Coordonnées en entiers de 1e-5 degré, puis écarts au point précédent. Un chemin coté porte
 `"g": id` au lieu de `geometry`, et les membres d'une relation sont la liste des ids de chemins.
+« r » (toujours présent, même vide) : routes ouvertes aux voitures et chemins goudronnés, que l'application
+sait éviter dans sa recherche de boucles.
 
 Usage : construire.py extrait.osm.pbf sortie.pmtiles
 """
@@ -39,6 +42,19 @@ POI_TAGS = {
 NODE_ONLY = {'natural', 'mountain_pass', 'waterway'}
 KEEP_TAGS = {'route', 'ref', 'name', 'highway', 'sac_scale', 'tourism', 'amenity', 'shelter_type',
              'natural', 'mountain_pass', 'waterway', 'ele'}
+
+# Une route : ouverte aux voitures, sauf si son sol est dit naturel ; ou une piste, un chemin goudronné.
+ROADS = {'motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'living_street',
+         'road', 'service', 'motorway_link', 'trunk_link', 'primary_link', 'secondary_link', 'tertiary_link'}
+TRACKS = {'track', 'path', 'bridleway', 'cycleway'}
+PAVED = {'asphalt', 'paved', 'concrete', 'chipseal', 'concrete:plates', 'concrete:lanes'}
+UNPAVED = {'unpaved', 'ground', 'dirt', 'earth', 'grass', 'gravel', 'fine_gravel', 'compacted', 'pebblestone',
+           'sand', 'mud', 'rock', 'stone', 'woodchips'}
+
+
+def is_road(tags):
+    highway, surface = tags.get('highway'), tags.get('surface')
+    return (highway in ROADS and surface not in UNPAVED) or (highway in TRACKS and surface in PAVED)
 
 
 def tile_of(lon, lat):
@@ -89,6 +105,7 @@ class Ways(osmium.SimpleHandler):
         super().__init__()
         self.members = members
         self.geometry = {}  # chemins des relations
+        self.roads = set()
         self.tiles = defaultdict(list)  # (x, y) -> éléments
 
     def node(self, n):
@@ -109,6 +126,8 @@ class Ways(osmium.SimpleHandler):
             element = {'type': 'way', 'id': w.id, 'tags': kept(tags), 'g': w.id}
             for t in tiles_of_line(points):
                 self.tiles[t].append(element)
+        if w.id in self.geometry and is_road(tags):
+            self.roads.add(w.id)
         if poi(tags, False):
             lon = round(sum(p[0] for p in points) / len(points) / SCALE, 5)
             lat = round(sum(p[1] for p in points) / len(points) / SCALE, 5)
@@ -154,7 +173,8 @@ def main(source, target):
         for (x, y) in sorted(tiles, key=lambda t: zxy_to_tileid(Z, t[0], t[1])):
             elements = tiles[(x, y)]
             used = {i for e in elements for i in geometry_ids(e)}
-            content = {'v': 2, 'g': {str(i): packed(ways.geometry[i]) for i in sorted(used)}, 'e': elements}
+            content = {'v': 2, 'g': {str(i): packed(ways.geometry[i]) for i in sorted(used)}, 'e': elements,
+                       'r': sorted(used & ways.roads)}
             data = gzip.compress(json.dumps(content, separators=(',', ':'), ensure_ascii=False).encode(), 9, mtime=0)
             total += len(data)
             writer.write_tile(zxy_to_tileid(Z, x, y), data)
