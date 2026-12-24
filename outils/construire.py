@@ -5,7 +5,7 @@ Entrée : un extrait OpenStreetMap (.osm.pbf, déjà réduit par `osmium tags-fi
 Sortie : une archive PMTiles dont chaque tuile, au zoom 11 (carreaux d'une quinzaine de km), contient
 en JSON compressé les éléments qu'Overpass renverrait à l'application pour ce carreau : relations
 « route=hiking » (seulement leurs chemins qui touchent le carreau), chemins cotés (« sac_scale ») et
-points utiles (refuges, eau, cols…). Pour gagner de la place, chaque géométrie n'y figure qu'une fois :
+points utiles (refuges, avec téléphone et site, eau, cols…). Pour gagner de la place, chaque géométrie n'y figure qu'une fois :
 
   {"v": 2, "g": {"<id du chemin>": [lon0, lat0, dlon1, dlat1, ...]}, "e": [éléments],
    "r": [ids des chemins qui sont des routes]}
@@ -42,6 +42,10 @@ POI_TAGS = {
 NODE_ONLY = {'natural', 'mountain_pass', 'waterway'}
 KEEP_TAGS = {'route', 'ref', 'name', 'highway', 'sac_scale', 'tourism', 'amenity', 'shelter_type',
              'natural', 'mountain_pass', 'waterway', 'ele'}
+# Pour réserver : seulement sur les refuges et cabanes, ailleurs ce serait du poids pour rien.
+HUTS = {'alpine_hut', 'wilderness_hut'}
+HUT_TAGS = {'phone', 'contact:phone', 'mobile', 'contact:mobile', 'website', 'contact:website',
+            'email', 'contact:email', 'capacity', 'opening_hours'}
 
 # Une route : ouverte aux voitures, sauf si son sol est dit naturel ; ou une piste, un chemin goudronné.
 ROADS = {'motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'living_street',
@@ -79,7 +83,8 @@ def poi(tags, node):
 
 
 def kept(tags):
-    return {k: v for k, v in tags if k in KEEP_TAGS}
+    wanted = KEEP_TAGS | HUT_TAGS if tags.get('tourism') in HUTS else KEEP_TAGS
+    return {k: v for k, v in tags if k in wanted}
 
 
 class Relations(osmium.SimpleHandler):
