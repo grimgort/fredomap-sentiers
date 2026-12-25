@@ -18,4 +18,14 @@ Les fichiers sont dans la Release [`donnees`](../../releases/tag/donnees) :
 La Release [`donnees-pro`](../../releases/tag/donnees-pro) a les mêmes fichiers sans les itinéraires balisés
 (`construire.py --sans-itineraires`) : c'est elle que lit l'édition Pro de l'application, faite pour être vendue.
 
+## Fonds de carte par région
+
+- `regions.json` : la liste des régions, leur emprise et les extraits Geofabrik qui les couvrent.
+- `.github/workflows/fonds.yml` : refait les fichiers à la demande, ou quand la liste change.
+- `outils/fonds.py` : catalogue `fonds.json`.
+
+Dans la Release [`fonds`](../../releases/tag/fonds) : `carte-<région>.pmtiles` (OpenStreetMap au schéma
+OpenMapTiles, fait par Planetiler), `relief-<région>.pmtiles` (Mapterhorn, jusqu'au zoom 12) et
+`sources-relief.json` (organismes et licences du relief, à citer). Un fichier doit rester sous 2 Go.
+
 Données © les contributeurs d'OpenStreetMap, licence [ODbL](https://opendatacommons.org/licenses/odbl/).

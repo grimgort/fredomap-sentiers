@@ -1,0 +1,8 @@
+[
+  {
+    "code": "pyrenees",
+    "nom": "Pyrénées",
+    "bbox": [-1.95, 42.2, 3.35, 43.45],
+    "geofabrik": ["europe/france/aquitaine", "europe/france/midi-pyrenees", "europe/france/languedoc-roussillon", "europe/spain", "europe/andorra"]
+  }
+]

@@ -1,0 +1,138 @@
+name: Fonds de carte par région
+
+# À la demande, et quand la liste des régions change : pour chaque région de regions.json, un fichier de carte
+# (OpenStreetMap, schéma OpenMapTiles, zooms 0 à 14) et un fichier de relief (Mapterhorn, zooms 0 à 12), publiés
+# dans la Release « fonds » avec le catalogue fonds.json que lit l'application.
+on:
+  push:
+    paths: [regions.json, outils/fonds.py, .github/workflows/fonds.yml]
+  workflow_dispatch:
+    inputs:
+      regions:
+        description: 'Codes des régions séparés par des virgules (vide : toutes)'
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency: fonds
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  RELEASE: fonds
+  PMTILES: v1.31.2
+
+jobs:
+  liste:
+    runs-on: ubuntu-latest
+    outputs:
+      regions: ${{ steps.liste.outputs.regions }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: liste
+        env:
+          CHOIX: ${{ inputs.regions }}
+        run: |
+          echo "regions=$(python3 -c "
+          import json, os
+          choix = {c.strip() for c in os.environ.get('CHOIX', '').split(',') if c.strip()}
+          print(json.dumps([r for r in json.load(open('regions.json')) if not choix or r['code'] in choix]))
+          ")" >> "$GITHUB_OUTPUT"
+      - name: Release
+        run: |
+          gh release view "$RELEASE" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$RELEASE" -R "$GITHUB_REPOSITORY" --title "Fonds de carte par région" --latest=false \
+              --notes "Carte et relief par région pour SlowTrails. Carte © OpenMapTiles © OpenStreetMap contributors (ODbL). Relief : Mapterhorn, sources et licences dans sources-relief.json."
+      - name: Sources du relief
+        run: |
+          curl -fsSL --retry 5 --retry-all-errors -o sources-relief.json https://download.mapterhorn.com/attribution.json
+          python3 -c "import json; print(len(json.load(open('sources-relief.json'))), 'sources')"
+          gh release upload "$RELEASE" sources-relief.json --clobber -R "$GITHUB_REPOSITORY"
+
+  region:
+    needs: liste
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        region: ${{ fromJson(needs.liste.outputs.regions) }}
+    env:
+      CODE: ${{ matrix.region.code }}
+      REGION: ${{ toJson(matrix.region) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - name: Outils
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool
+          go install "github.com/protomaps/go-pmtiles@$PMTILES"
+          curl -fsSL --retry 5 --retry-all-errors -o planetiler.jar https://github.com/onthegomap/planetiler/releases/latest/download/planetiler.jar
+          python3 - >> "$GITHUB_ENV" <<'PY'
+          import json, os
+          region = json.loads(os.environ['REGION'])
+          o, s, e, n = region['bbox']
+          print(f'BBOX={o},{s},{e},{n}')
+          # Les courbes de niveau lisent aussi les tuiles voisines.
+          print(f'BBOX_RELIEF={o - .1:.4f},{s - .1:.4f},{e + .1:.4f},{n + .1:.4f}')
+          print('EXTRAITS=' + ' '.join(region['geofabrik']))
+          PY
+      - name: Extraits OpenStreetMap
+        run: |
+          set -euo pipefail
+          i=0
+          for extrait in $EXTRAITS; do
+            i=$((i + 1))
+            curl -fsSL --retry 6 --retry-all-errors --retry-delay 60 -o brut.osm.pbf "https://download.geofabrik.de/$extrait-latest.osm.pbf"
+            osmium extract --bbox "$BBOX_RELIEF" --strategy smart brut.osm.pbf -o "partie-$i.osm.pbf"
+            rm brut.osm.pbf
+          done
+          osmium merge partie-*.osm.pbf -o region.osm.pbf
+          ls -lh partie-*.osm.pbf region.osm.pbf
+      - name: Carte
+        run: |
+          java -Xmx10g -jar planetiler.jar --download --osm-path=region.osm.pbf --bounds="$BBOX" --maxzoom=14 \
+            --output="carte-$CODE.pmtiles" --force
+          ~/go/bin/go-pmtiles show "carte-$CODE.pmtiles"
+      - name: Relief
+        run: |
+          ~/go/bin/go-pmtiles extract https://download.mapterhorn.com/planet.pmtiles "relief-$CODE.pmtiles" \
+            --bbox="$BBOX_RELIEF" --maxzoom=12
+          ~/go/bin/go-pmtiles show "relief-$CODE.pmtiles"
+      - name: Publier
+        run: |
+          ls -l carte-*.pmtiles relief-*.pmtiles
+          mkdir fiches
+          python3 outils/fonds.py fiche "$CODE" "carte-$CODE.pmtiles" "relief-$CODE.pmtiles" | tee "fiches/$CODE.json"
+          gh release upload "$RELEASE" "carte-$CODE.pmtiles" "relief-$CODE.pmtiles" --clobber -R "$GITHUB_REPOSITORY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fond-${{ matrix.region.code }}
+          path: fiches/${{ matrix.region.code }}.json
+
+  catalogue:
+    needs: region
+    if: always() && needs.region.result != 'cancelled' && needs.region.result != 'skipped'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: fond-*
+          path: fiches
+          merge-multiple: true
+      - name: Catalogue
+        run: |
+          set -euo pipefail
+          gh release download "$RELEASE" -p fonds.json -O ancien.json --clobber -R "$GITHUB_REPOSITORY" || echo '[]' > ancien.json
+          python3 outils/fonds.py fusion ancien.json fiches > fonds.json
+          cat fonds.json
+          gh release upload "$RELEASE" fonds.json --clobber -R "$GITHUB_REPOSITORY"
