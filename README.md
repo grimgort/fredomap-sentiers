@@ -15,4 +15,7 @@ pour s'en servir sans réseau.
 Les fichiers sont dans la Release [`donnees`](../../releases/tag/donnees) :
 `https://github.com/grimgort/fredomap-sentiers/releases/download/donnees/sentiers-fr.pmtiles`, etc.
 
+La Release [`donnees-pro`](../../releases/tag/donnees-pro) a les mêmes fichiers sans les itinéraires balisés
+(`construire.py --sans-itineraires`) : c'est elle que lit l'édition Pro de l'application, faite pour être vendue.
+
 Données © les contributeurs d'OpenStreetMap, licence [ODbL](https://opendatacommons.org/licenses/odbl/).
