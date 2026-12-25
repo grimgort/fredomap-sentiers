@@ -15,7 +15,10 @@ Coordonnées en entiers de 1e-5 degré, puis écarts au point précédent. Un ch
 « r » (toujours présent, même vide) : routes ouvertes aux voitures et chemins goudronnés, que l'application
 sait éviter dans sa recherche de boucles.
 
-Usage : construire.py extrait.osm.pbf sortie.pmtiles
+Avec `--sans-itineraires` (édition Pro de l'application) : aucune relation, donc ni itinéraire balisé ni chemin qui n'y
+figure que pour cela, et aucun nom sur les chemins cotés (« GR 10 » s'y lit parfois).
+
+Usage : construire.py extrait.osm.pbf sortie.pmtiles [--sans-itineraires]
 """
 import gzip
 import json
@@ -106,9 +109,10 @@ class Relations(osmium.SimpleHandler):
 class Ways(osmium.SimpleHandler):
     """Second passage, avec les positions des nœuds : chemins et points utiles."""
 
-    def __init__(self, members):
+    def __init__(self, members, named):
         super().__init__()
         self.members = members
+        self.named = named
         self.geometry = {}  # chemins des relations
         self.roads = set()
         self.tiles = defaultdict(list)  # (x, y) -> éléments
@@ -128,7 +132,11 @@ class Ways(osmium.SimpleHandler):
             self.geometry[w.id] = points
         if tags.get('highway') and tags.get('sac_scale') and len(points) > 1:
             self.geometry[w.id] = points
-            element = {'type': 'way', 'id': w.id, 'tags': kept(tags), 'g': w.id}
+            tags_here = kept(tags)
+            if not self.named:
+                tags_here.pop('name', None)
+                tags_here.pop('ref', None)
+            element = {'type': 'way', 'id': w.id, 'tags': tags_here, 'g': w.id}
             for t in tiles_of_line(points):
                 self.tiles[t].append(element)
         if w.id in self.geometry and is_road(tags):
@@ -154,10 +162,11 @@ def geometry_ids(element):
     return [element['g']] if 'g' in element else []
 
 
-def main(source, target):
+def main(source, target, routes=True):
     relations = Relations()
-    relations.apply_file(source)
-    ways = Ways(relations.members)
+    if routes:
+        relations.apply_file(source)
+    ways = Ways(relations.members, named=routes)
     ways.apply_file(source, locations=True, idx='flex_mem')
     tiles = ways.tiles
     # Une relation par carreau, avec ses seuls chemins qui le touchent.
@@ -203,4 +212,4 @@ def main(source, target):
 
 
 if __name__ == '__main__':
-    main(sys.argv[1], sys.argv[2])
+    main(sys.argv[1], sys.argv[2], routes='--sans-itineraires' not in sys.argv[3:])
