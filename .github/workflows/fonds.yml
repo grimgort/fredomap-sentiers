@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       regions:
-        description: 'Codes des régions séparés par des virgules (vide : toutes)'
+        description: 'Codes séparés par des virgules (vide : celles qui manquent ; « tout » : toutes)'
         default: ''
 
 permissions:
@@ -29,15 +29,16 @@ jobs:
       regions: ${{ steps.liste.outputs.regions }}
     steps:
       - uses: actions/checkout@v4
+      - run: pip install -q shapely
       - id: liste
         env:
           CHOIX: ${{ inputs.regions }}
         run: |
-          echo "regions=$(python3 -c "
-          import json, os
-          choix = {c.strip() for c in os.environ.get('CHOIX', '').split(',') if c.strip()}
-          print(json.dumps([r for r in json.load(open('regions.json')) if not choix or r['code'] in choix]))
-          ")" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          curl -fsSL --retry 6 --retry-all-errors --retry-delay 30 -o index.json https://download.geofabrik.de/index-v1.json
+          curl -fsSL -o fonds.json "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE/fonds.json" || echo '[]' > fonds.json
+          python3 outils/fonds.py choisir fonds.json index.json "$CHOIX" > a-faire.json
+          echo "regions=$(cat a-faire.json)" >> "$GITHUB_OUTPUT"
       - name: Release
         run: |
           gh release view "$RELEASE" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
@@ -50,12 +51,14 @@ jobs:
           gh release upload "$RELEASE" sources-relief.json --clobber -R "$GITHUB_REPOSITORY"
 
   region:
+    name: ${{ matrix.region.code }}
     needs: liste
+    if: needs.liste.outputs.regions != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 300
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 4
       matrix:
         region: ${{ fromJson(needs.liste.outputs.regions) }}
     env:
@@ -81,9 +84,8 @@ jobs:
           region = json.loads(os.environ['REGION'])
           o, s, e, n = region['bbox']
           print(f'BBOX={o},{s},{e},{n}')
-          # Les courbes de niveau lisent aussi les tuiles voisines.
           print(f'BBOX_RELIEF={o - .1:.4f},{s - .1:.4f},{e + .1:.4f},{n + .1:.4f}')
-          print('EXTRAITS=' + ' '.join(region['geofabrik']))
+          print('EXTRAITS=' + ' '.join(region['extraits']))
           PY
       - name: Extraits OpenStreetMap
         run: |
@@ -91,12 +93,17 @@ jobs:
           i=0
           for extrait in $EXTRAITS; do
             i=$((i + 1))
-            curl -fsSL --retry 6 --retry-all-errors --retry-delay 60 -o brut.osm.pbf "https://download.geofabrik.de/$extrait-latest.osm.pbf"
+            curl -fsSL --retry 6 --retry-all-errors --retry-delay 60 -o brut.osm.pbf "$extrait"
             osmium extract --bbox "$BBOX_RELIEF" --strategy smart brut.osm.pbf -o "partie-$i.osm.pbf"
             rm brut.osm.pbf
           done
           osmium merge partie-*.osm.pbf -o region.osm.pbf
           ls -lh partie-*.osm.pbf region.osm.pbf
+      # Contours des mers et des lacs, les mêmes pour toutes les régions.
+      - uses: actions/cache@v4
+        with:
+          path: data/sources
+          key: planetiler-sources-1
       - name: Carte
         run: |
           java -Xmx10g -jar planetiler.jar --download --osm-path=region.osm.pbf --bounds="$BBOX" --maxzoom=14 \
@@ -110,6 +117,9 @@ jobs:
       - name: Publier
         run: |
           ls -l carte-*.pmtiles relief-*.pmtiles
+          for f in "carte-$CODE.pmtiles" "relief-$CODE.pmtiles"; do
+            if [ "$(stat -c %s "$f")" -ge 2000000000 ]; then echo "::error::$f dépasse 2 Go : découper la région"; exit 1; fi
+          done
           mkdir fiches
           python3 outils/fonds.py fiche "$CODE" "carte-$CODE.pmtiles" "relief-$CODE.pmtiles" | tee "fiches/$CODE.json"
           gh release upload "$RELEASE" "carte-$CODE.pmtiles" "relief-$CODE.pmtiles" --clobber -R "$GITHUB_REPOSITORY"
@@ -120,11 +130,12 @@ jobs:
 
   catalogue:
     needs: region
-    if: always() && needs.region.result != 'cancelled' && needs.region.result != 'skipped'
+    if: always() && needs.region.result != 'skipped'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           pattern: fond-*
           path: fiches
@@ -132,6 +143,7 @@ jobs:
       - name: Catalogue
         run: |
           set -euo pipefail
+          mkdir -p fiches
           gh release download "$RELEASE" -p fonds.json -O ancien.json --clobber -R "$GITHUB_REPOSITORY" || echo '[]' > ancien.json
           python3 outils/fonds.py fusion ancien.json fiches > fonds.json
           cat fonds.json

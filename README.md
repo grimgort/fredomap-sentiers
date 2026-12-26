@@ -20,8 +20,9 @@ La Release [`donnees-pro`](../../releases/tag/donnees-pro) a les mêmes fichiers
 
 ## Fonds de carte par région
 
-- `regions.json` : la liste des régions, leur emprise et les extraits Geofabrik qui les couvrent.
-- `.github/workflows/fonds.yml` : refait les fichiers à la demande, ou quand la liste change.
+- `regions.json` : la liste des régions, leur groupe et leur emprise.
+- `.github/workflows/fonds.yml` : fabrique les régions qui manquent quand la liste change, ou celles demandées.
+  Les extraits Geofabrik nécessaires sont trouvés d'après l'emprise.
 - `outils/fonds.py` : catalogue `fonds.json`.
 
 Dans la Release [`fonds`](../../releases/tag/fonds) : `carte-<région>.pmtiles` (OpenStreetMap au schéma
