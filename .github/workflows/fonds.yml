@@ -111,8 +111,14 @@ jobs:
           ~/go/bin/go-pmtiles show "carte-$CODE.pmtiles"
       - name: Relief
         run: |
-          ~/go/bin/go-pmtiles extract https://download.mapterhorn.com/planet.pmtiles "relief-$CODE.pmtiles" \
-            --bbox="$BBOX_RELIEF" --maxzoom=12
+          # Le serveur répond parfois 503 en cours de route.
+          for essai in 1 2 3 4; do
+            ~/go/bin/go-pmtiles extract https://download.mapterhorn.com/planet.pmtiles "relief-$CODE.pmtiles" \
+              --bbox="$BBOX_RELIEF" --maxzoom=12 && break
+            if [ "$essai" = 4 ]; then exit 1; fi
+            rm -f "relief-$CODE.pmtiles"
+            sleep $((essai * 60))
+          done
           ~/go/bin/go-pmtiles show "relief-$CODE.pmtiles"
       - name: Publier
         run: |
